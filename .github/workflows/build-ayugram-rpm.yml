@@ -72,6 +72,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 300
     steps:
+      - name: Check out this repository
+        # packaging/ayugram-desktop.spec is read by the RPM step below; without
+        # this checkout the runner only has the upstream clone in tdesktop/.
+        uses: actions/checkout@v4
+
       - name: Resolve upstream ref
         id: ref
         run: |
@@ -154,8 +159,11 @@ jobs:
           VERSION=$(sed -n 's/^AppVersionStrSmall[[:space:]]*//p' tdesktop/Telegram/build/version | tr -d '[:space:]')
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           mkdir -p dist
-          strip --strip-unneeded tdesktop/out/Release/AyuGram
+          # The binary was compiled in Docker as root, so its directory is not
+          # writable by the runner: copy (as the runner) before stripping in
+          # place, otherwise strip cannot create its temporary file.
           cp tdesktop/out/Release/AyuGram dist/AyuGram
+          strip --strip-unneeded dist/AyuGram
           tar -C dist -czf "dist/AyuGram-${VERSION}-linux-x86_64.tar.gz" AyuGram
           ls -lh dist/
         continue-on-error: true
@@ -222,6 +230,16 @@ jobs:
           '
           ls -lh dist/
 
+      - name: Upload artifact
+        # Keep the package even if the smoke test below rejects it.
+        uses: actions/upload-artifact@v4
+        with:
+          name: ayugram-desktop-rpm-${{ env.VERSION }}
+          path: |
+            dist/*.rpm
+            dist/*.tar.gz
+          retention-days: 14
+
       - name: Smoke test the package
         # Real install in a clean Fedora container: dnf has to resolve every
         # soname requirement, and the binary has to link once installed.
@@ -240,15 +258,6 @@ jobs:
             fi
             echo "install + link OK"
           '
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: ayugram-desktop-rpm-${{ env.VERSION }}
-          path: |
-            dist/*.rpm
-            dist/*.tar.gz
-          retention-days: 14
 
       - name: Publish release
         env:
